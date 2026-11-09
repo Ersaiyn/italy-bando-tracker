@@ -73,6 +73,50 @@ UNION ALL SELECT 'sources',   count(*) FROM sources;
 SELECT quote FROM requirements WHERE test_id IS NULL AND raw_test_name IS NULL
   AND type_id IN (SELECT id FROM requirement_types WHERE code = 'language_test');
 
+SELECT r.id,
+       rt.code          AS type,
+       t.code           AS test,
+       r.raw_test_name,
+       r.applicant_group,
+       r.option_group,
+       r.min_score,
+       r.score_max,
+       r.min_cefr,
+       r.taken_from,
+       r.is_conditional,
+       r.verification_status,
+       r.quote,
+       r.locator
+FROM requirements r
+JOIN requirement_types rt ON rt.id = r.type_id
+LEFT JOIN tests t         ON t.id = r.test_id
+ORDER BY r.applicant_group, r.option_group, rt.code;
+
+
+-- 1. Существующую строку привязываем к TOLC-I
+UPDATE requirements
+SET test_id       = (SELECT id FROM tests WHERE code = 'tolc_i'),
+    raw_test_name = 'English section of Italian TOLC-I',
+    note          = 'English section only (30 questions), not the overall TOLC score'
+WHERE raw_test_name = 'English section of Italian TOLC-I / TOLC-S';
+
+-- 2. Копия этой строки для TOLC-S
+INSERT INTO requirements (cycle_id, source_id, type_id, test_id, raw_test_name, applicant_group,
+                          option_group, min_score, score_max, note, verification_status,
+                          quote, locator, raw_text)
+SELECT cycle_id, source_id, type_id,
+       (SELECT id FROM tests WHERE code = 'tolc_s'),
+       'English section of Italian TOLC-S',
+       applicant_group, option_group, min_score, score_max, note, verification_status,
+       quote, locator, raw_text
+FROM requirements
+WHERE raw_test_name = 'English section of Italian TOLC-I';
+
+
+
+SELECT * FROM catalog;
+SELECT * FROM catalog WHERE city = 'Rome' AND level = 'bachelor';
+
 
 select * 
-from requirements:
+from fees;
