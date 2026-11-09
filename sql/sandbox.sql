@@ -43,3 +43,6 @@ p.city
 from programs p 
 join universities u on u.id = p.university_id 
 order by u.name, p.level, p.name;
+
+   DROP TABLE programs;
+   DROP TABLE universities;
