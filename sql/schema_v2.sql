@@ -1,9 +1,12 @@
--- schema_v1.sql — MVP schema, Italy program tracker
+-- schema_v2.sql — MVP schema, Italy program tracker
 BEGIN;
 
 -- ===== Общие типы =====
 CREATE DOMAIN applicant_group_t AS TEXT
     CHECK (VALUE IN ('all', 'eu_and_equivalent', 'non_eu_abroad', 'unknown'));
+
+CREATE DOMAIN payer_category_t AS TEXT
+    CHECK (VALUE IN ('all', 'italy_tax_resident', 'foreign_tax_resident', 'unknown'));
 
 CREATE DOMAIN verification_status_t AS TEXT
     CHECK (VALUE IN ('draft', 'verified', 'needs_review', 'rejected'));
@@ -25,9 +28,12 @@ CREATE TABLE programs (
     level         TEXT NOT NULL CHECK (level IN ('bachelor', 'master', 'single_cycle')),
     language      TEXT NOT NULL DEFAULT 'en' CHECK (language IN ('en', 'it', 'mixed')),
     city          TEXT NOT NULL,
+    official_code TEXT,
+    degree_class  TEXT,
     status        TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'closed')),
     created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
-    UNIQUE (university_id, name, level, city)
+    UNIQUE (university_id, name, level, city),
+    UNIQUE (university_id, official_code)
 );
 
 CREATE TABLE admission_cycles (
@@ -35,6 +41,8 @@ CREATE TABLE admission_cycles (
     program_id            BIGINT NOT NULL REFERENCES programs(id),
     start_year            SMALLINT NOT NULL CHECK (start_year BETWEEN 2020 AND 2100),
     intake                TEXT NOT NULL DEFAULT 'fall' CHECK (intake IN ('fall', 'spring')),
+    access_type           TEXT NOT NULL DEFAULT 'unknown'
+                          CHECK (access_type IN ('open', 'restricted', 'unknown')),
     cycle_status          TEXT NOT NULL DEFAULT 'unknown'
                           CHECK (cycle_status IN ('not_published', 'open', 'closed', 'unknown')),
     english_status        TEXT NOT NULL DEFAULT 'unknown'
@@ -82,7 +90,9 @@ CREATE TABLE requirements (
     raw_test_name       TEXT,
     applicant_group     applicant_group_t NOT NULL DEFAULT 'unknown',
     option_group        SMALLINT CHECK (option_group > 0),
-    min_score           NUMERIC(6,2) CHECK (min_score >= 0),
+    is_conditional      BOOLEAN NOT NULL DEFAULT false,
+    min_score           NUMERIC(7,2) CHECK (min_score >= 0),
+    score_max           NUMERIC(7,2) CHECK (score_max > 0),
     min_cefr            TEXT CHECK (min_cefr IN ('A1', 'A2', 'B1', 'B2', 'C1', 'C2')),
     taken_from          DATE,
     taken_until         DATE,
@@ -95,8 +105,9 @@ CREATE TABLE requirements (
     verification_status verification_status_t NOT NULL DEFAULT 'draft',
     checked_at          TIMESTAMPTZ,
     created_at          TIMESTAMPTZ NOT NULL DEFAULT now(),
+    CHECK (min_score <= score_max),
     CHECK (taken_until >= taken_from),
-    UNIQUE (id, cycle_id)   -- нужно для составного FK из deadlines
+    UNIQUE (id, cycle_id)
 );
 
 -- ===== Дедлайны =====
@@ -105,8 +116,9 @@ CREATE TABLE deadlines (
     cycle_id            BIGINT NOT NULL REFERENCES admission_cycles(id),
     requirement_id      BIGINT,
     deadline_type       TEXT NOT NULL CHECK (deadline_type IN (
-                            'application', 'pre_enrollment', 'admission_test',
-                            'requirement_submission', 'enrollment', 'deposit',
+                            'pre_selection', 'application', 'pre_enrollment',
+                            'admission_test', 'requirement_submission',
+                            'ranking_publication', 'enrollment', 'deposit',
                             'scholarship', 'other')),
     round               SMALLINT CHECK (round > 0),
     applicant_group     applicant_group_t NOT NULL DEFAULT 'unknown',
@@ -132,12 +144,13 @@ CREATE TABLE fees (
     id                  BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     cycle_id            BIGINT NOT NULL REFERENCES admission_cycles(id),
     fee_type            TEXT NOT NULL DEFAULT 'tuition'
-                        CHECK (fee_type IN ('tuition', 'application_fee', 'other')),
-    applicant_group     applicant_group_t NOT NULL DEFAULT 'unknown',
+                        CHECK (fee_type IN ('tuition', 'application_fee', 'preselection_fee', 'other')),
+    applicant_group     applicant_group_t NOT NULL DEFAULT 'all',
+    payer_category      payer_category_t NOT NULL DEFAULT 'all',
     amount_min          NUMERIC(10,2) CHECK (amount_min >= 0),
     amount_max          NUMERIC(10,2),
     currency            TEXT NOT NULL DEFAULT 'EUR',
-    period              TEXT NOT NULL CHECK (period IN ('per_year', 'one_time', 'total')),
+    period              TEXT NOT NULL CHECK (period IN ('per_year', 'one_time', 'per_round', 'total')),
     note                TEXT,
     -- доказательства
     source_id           BIGINT NOT NULL REFERENCES sources(id),
@@ -150,10 +163,30 @@ CREATE TABLE fees (
     CHECK (amount_max >= amount_min)
 );
 
+-- ===== Места =====
+CREATE TABLE quotas (
+    id                  BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    cycle_id            BIGINT NOT NULL REFERENCES admission_cycles(id),
+    applicant_group     applicant_group_t NOT NULL,
+    round               SMALLINT CHECK (round > 0),
+    seats               INTEGER NOT NULL CHECK (seats >= 0),
+    note                TEXT,
+    -- доказательства
+    source_id           BIGINT NOT NULL REFERENCES sources(id),
+    quote               TEXT NOT NULL,
+    locator             TEXT,
+    raw_text            TEXT NOT NULL,
+    verification_status verification_status_t NOT NULL DEFAULT 'draft',
+    checked_at          TIMESTAMPTZ,
+    created_at          TIMESTAMPTZ NOT NULL DEFAULT now(),
+    UNIQUE (cycle_id, applicant_group, round)
+);
+
 -- ===== Начальные данные справочников =====
 INSERT INTO requirement_types (code, name) VALUES
     ('language_test',      'Language test'),
     ('admission_test',     'Admission test'),
+    ('pre_selection',      'Pre-selection (e.g. MoveIn / pre-acceptance letter)'),
     ('interview',          'Interview'),
     ('portfolio',          'Portfolio'),
     ('motivation_letter',  'Motivation letter'),
@@ -162,29 +195,31 @@ INSERT INTO requirement_types (code, name) VALUES
     ('transcript',         'Transcript of records'),
     ('degree_recognition', 'Degree recognition (CIMEA / DoV)'),
     ('min_gpa',            'Minimum GPA'),
-    ('prerequisites',      'Prerequisites (ECTS / degree)'),
+    ('prerequisites',      'Prerequisites (diploma / ECTS / degree)'),
     ('unclassified',       'Unclassified');
 
 INSERT INTO tests (code, name, category) VALUES
-    ('ielts',            'IELTS Academic',             'english'),
-    ('toefl_ibt',        'TOEFL iBT',                  'english'),
-    ('duolingo',         'Duolingo English Test',      'english'),
-    ('cambridge',        'Cambridge English',          'english'),
-    ('pte',              'PTE Academic',               'english'),
-    ('cefr_certificate', 'Any CEFR-level certificate', 'english'),
-    ('cent_s',           'CENT-S',                     'admission'),
-           ('tolc_i',         'TOLC-I',         'admission'),
-       ('tolc_e',         'TOLC-E',         'admission'),
-       ('tolc_s',         'TOLC-S',         'admission'),
-       ('tolc_f',         'TOLC-F',         'admission'),
-       ('tolc_b',         'TOLC-B',         'admission'),
-       ('english_tolc_i', 'English TOLC-I', 'admission'),
-       ('english_tolc_e', 'English TOLC-E', 'admission'),
-    ('sat',              'SAT',                        'admission'),
-    ('gre',              'GRE',                        'admission'),
-    ('gmat',             'GMAT',                       'admission'),
-    ('other',            'Other (see raw_test_name)',  'admission');
+    ('ielts',                 'IELTS Academic',                 'english'),
+    ('toefl_ibt',             'TOEFL iBT',                      'english'),
+    ('duolingo',              'Duolingo English Test',          'english'),
+    ('cambridge',             'Cambridge English (FCE/CAE/CPE)', 'english'),
+    ('pte',                   'PTE Academic',                   'english'),
+    ('pte_general',           'PTE General',                    'english'),
+    ('cefr_certificate',      'Any CEFR-level certificate',     'english'),
+    ('ib_diploma',            'International Baccalaureate Diploma', 'english'),
+    ('gce',                   'General Certificate of Education', 'english'),
+    ('english_taught_degree', 'Degree taught in English',       'english'),
+    ('cent_s',                'CEnT-S',                         'admission'),
+    ('tolc_i',                'TOLC-I',                         'admission'),
+    ('tolc_e',                'TOLC-E',                         'admission'),
+    ('tolc_s',                'TOLC-S',                         'admission'),
+    ('tolc_f',                'TOLC-F',                         'admission'),
+    ('tolc_b',                'TOLC-B',                         'admission'),
+    ('english_tolc_i',        'English TOLC-I',                 'admission'),
+    ('english_tolc_e',        'English TOLC-E',                 'admission'),
+    ('sat',                   'SAT',                            'admission'),
+    ('gre',                   'GRE',                            'admission'),
+    ('gmat',                  'GMAT',                           'admission'),
+    ('other',                 'Other (see raw_test_name)',      'admission');
 
 COMMIT;
-
-
