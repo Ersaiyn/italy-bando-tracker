@@ -44,5 +44,35 @@ from programs p
 join universities u on u.id = p.university_id 
 order by u.name, p.level, p.name;
 
-   DROP TABLE programs;
-   DROP TABLE universities;
+DELETE FROM tests WHERE code = 'tolc';
+
+INSERT INTO tests (code, name, category) VALUES
+    ('tolc_i',         'TOLC-I',         'admission'),
+    ('tolc_e',         'TOLC-E',         'admission'),
+    ('tolc_s',         'TOLC-S',         'admission'),
+    ('tolc_f',         'TOLC-F',         'admission'),
+    ('tolc_b',         'TOLC-B',         'admission'),
+    ('english_tolc_i', 'English TOLC-I', 'admission'),
+    ('english_tolc_e', 'English TOLC-E', 'admission');
+
+SELECT code, name FROM tests ORDER BY code;
+
+
+
+DROP SCHEMA public CASCADE;
+CREATE SCHEMA public;
+
+
+SELECT 'requirements' AS t, count(*) FROM requirements
+UNION ALL SELECT 'deadlines', count(*) FROM deadlines
+UNION ALL SELECT 'fees',      count(*) FROM fees
+UNION ALL SELECT 'quotas',    count(*) FROM quotas
+UNION ALL SELECT 'sources',   count(*) FROM sources;
+
+
+SELECT quote FROM requirements WHERE test_id IS NULL AND raw_test_name IS NULL
+  AND type_id IN (SELECT id FROM requirement_types WHERE code = 'language_test');
+
+
+select * 
+from requirements:
