@@ -49,6 +49,13 @@ def pdf_to_text(url):
         raise ValueError(f"PDF symbols fewer than 200 here: {url}")
     return text
 
+KEYWORDS = ["bando", "call", "admission", "avviso", "entry", "requirements"]
+def is_relevant_pdf(url):
+    url_lower = url.lower()
+    for word in KEYWORDS:
+        if word in url_lower:
+            return True
+    return False
 
 def main():
     with open("universities.json", encoding="utf-8") as f:
@@ -57,22 +64,39 @@ def main():
     for item in programs:
         print("=" * 80)
         print(f"{item['university']} — {item['program']}")
-        print(item["url"])
 
+        item_texts = []
         try:
-            html, final_url = fetch_html(item["url"])
+            html, url = fetch_html(item['url'])
         except requests.RequestException as e:
-            # Один сломанный сайт не должен ронять всю программу
-            print(f" Couldn't download: {e}")
+            print(f"  Couldn't download: {e}")
             continue
 
-        text = extract_text(html)
-        pdf_links = find_pdf_links(html, final_url)
+        # 1) Текст самой страницы — с заголовком, откуда он взят
+        item_texts.append(f"=== SOURCE: {url} ===\n{extract_text(html)}")
 
-        
-    print(f"first pdf: {pdf_to_text(pdf_links[0])}")
-            
-            
+        # 2) PDF: считаем, сколько нашли / сколько подошло / сколько прочитали
+        pdf_links = find_pdf_links(html, url)
+        relevant = 0
+        read_ok = 0
+        for link in pdf_links:
+            if not is_relevant_pdf(link):
+                continue
+            relevant += 1
+            try:
+                text = pdf_to_text(link)
+            except (ValueError, requests.RequestException) as e:
+                print(f"PDF skipped: {e}\n  URL: {link}")
+                continue
+            read_ok += 1
+            item_texts.append(f"=== SOURCE: {link} ===\n{text}")
+
+        # 3) Склеиваем все куски в одну "пачку" для этой программы
+        bundle = "\n\n".join(item_texts)
+
+        print(f" PDF found: {len(pdf_links)}, relevant: {relevant}, read: {read_ok}")
+        print(f" Bundle length: {len(bundle)} chars")
+
 
 
 if __name__ == "__main__":
