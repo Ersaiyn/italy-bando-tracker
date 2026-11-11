@@ -1,0 +1,79 @@
+import json
+import requests
+from bs4 import BeautifulSoup
+from urllib.parse import urljoin
+import pymupdf
+
+# Представляемся обычным браузером: некоторые сайты отклоняют запросы от "python-requests"
+HEADERS = {"User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)"}
+
+
+def fetch_html(url):
+    """Скачивает страницу. Возвращает (HTML-строка, конечный адрес после редиректов)."""
+    response = requests.get(url, headers=HEADERS, timeout=20)
+    response.raise_for_status()  # если статус 4xx/5xx — выбросит ошибку, а не вернёт мусор
+    return response.text, response.url
+
+
+def extract_text(html):
+    """Из HTML делает чистый текст без тегов."""
+    soup = BeautifulSoup(html, "html.parser")
+    return soup.get_text(" ", strip=True)
+
+
+def find_pdf_links(html, page_url):
+    """Находит на странице все ссылки на PDF и возвращает их полными адресами."""
+    soup = BeautifulSoup(html, "html.parser")
+    pdf_links = []
+    for link in soup.find_all("a", href=True):
+        full_link = urljoin(page_url, link["href"])
+        # .lower() — чтобы ловить и ".PDF"; split("?") — чтобы ловить "file.pdf?version=2"
+        if full_link.lower().split("?")[0].endswith(".pdf") and full_link not in pdf_links:
+            pdf_links.append(full_link)
+    return pdf_links
+
+
+def pdf_to_text(url):
+    response = requests.get(url, timeout=60, headers=HEADERS)
+    response.raise_for_status()
+    pdf_bytes = response.content
+    doc = pymupdf.open(stream=pdf_bytes, filetype='pdf')
+    text = []
+    length = 0
+    for i, page in enumerate(doc):
+        current_text = page.get_text()
+        text.append(f"\n--- PAGE {i+1} ---\n{current_text}")
+        length += len(current_text.strip())
+    text = ''.join(text)
+    if length < 200: 
+        raise ValueError(f"PDF symbols fewer than 200 here: {url}")
+    return text
+
+
+def main():
+    with open("universities.json", encoding="utf-8") as f:
+        programs = json.load(f)
+
+    for item in programs:
+        print("=" * 80)
+        print(f"{item['university']} — {item['program']}")
+        print(item["url"])
+
+        try:
+            html, final_url = fetch_html(item["url"])
+        except requests.RequestException as e:
+            # Один сломанный сайт не должен ронять всю программу
+            print(f" Couldn't download: {e}")
+            continue
+
+        text = extract_text(html)
+        pdf_links = find_pdf_links(html, final_url)
+
+        
+    print(f"first pdf: {pdf_to_text(pdf_links[0])}")
+            
+            
+
+
+if __name__ == "__main__":
+    main()
