@@ -7,13 +7,13 @@ from pathlib import Path
 from app.parser.schemas import MainExtraction, MoneyExtraction
 import anthropic
 from pydantic import ValidationError
-from dotenv import load_dotenv    
+from dotenv import load_dotenv
 
-load_dotenv()            
+load_dotenv()
 
 client = anthropic.Anthropic()
 # Инструкции для модели
-INSTRUCTIONS = """You extract admission information for ONE bachelor's programme at an Italian university.
+INSTRUCTIONS = """You extract admission information for ONE bachelor's or Master's programme at an Italian university.
 The facts you return go into a database that an education agent uses to advise students from CIS countries,
 so a wrong fact is worse than a missing one.
 
@@ -32,8 +32,12 @@ WHICH YEAR
 - If the same call exists in Italian and English, take facts from the English version and do not duplicate them.
 
 EVIDENCE (every fact)
+-For dates in tables or lists, include the row label that says what the date is
+  (e.g. 'Publication of the merit ranking 29 July 2026', not '29 July 2026').
 - source_url: copy the URL exactly as written in the SOURCE header the fact comes from.
-- quote: copy the shortest exact passage that proves the fact, character for character. Never paraphrase or translate.
+- quote: copy the exact passage that proves the fact, character for character. Never paraphrase or translate.
+  The quote must contain every value you put in the fact's fields (dates, scores, levels).
+  If a value is on a different line, extend the quote to include it, or leave that field null.
 - locator: for PDFs, the section and page (e.g. '§7, p.11'); for web pages, the nearest heading.
 
 UNKNOWN IS NOT 'NO'
@@ -125,31 +129,53 @@ def extract(bundle, item):
         messages=[{"role":'user', "content":f"University: {item['university']}\nProgramme: {item['program']}\n\n{bundle}"}],
         system=INSTRUCTIONS
         )
-        return response.parsed_output
     except (ValidationError, anthropic.APIError) as e:
         print(f"Error during getting reponse from model: {e}")
-    return None
+        return None
     
+    if response.stop_reason != "end_turn":
+        print(f"Incomplete response: stop_reason={response.stop_reason}")
+        return None
+    return response.parsed_output
+    
+
+def verify_quotes(result, bundle):
+    checked = []
+    bundle_stripped = " ".join(bundle.split())
+    for fact in result.requirements + result.deadlines:
+        checked.append((fact, "draft" if " ".join(fact.quote.split()) in bundle_stripped else "needs_review"))
+    return checked
+
+BANDO_WORDS = ["bando", "call", "avviso"]
+def pdf_type(link, title):
+    # нужен для опредления типа пдф 
+    text = (link + " " + title).lower()
+    return "bando" if any(w in text for w in BANDO_WORDS) else "other"
 
 def main():
     with open(Path(__file__).parent / "universities.json", encoding="utf-8") as f:
         programs = json.load(f)
-    programs = programs[:1] #эта линия здесь для теста, то есть тестить только Падую
+    programs = programs[3:4] #эта линия здесь для теста, то есть тестить только Падую
+
+
         
         
     for item in programs:
         print("=" * 80)
         print(f"{item['university']} — {item['program']}")
 
-        item_texts = []
-        try:
+        
+
+        sources = {} # тут раньше был список, решил собирать в словарь что бы сохранять в файл
+        try:    
             html, url = fetch_html(item['url'])
         except requests.RequestException as e:
             print(f"Couldn't download: {e}")
             continue
 
         # 1) Текст самой страницы — с заголовком, откуда он взят
-        item_texts.append(f"=== SOURCE: {url} ===\n{extract_text(html)}")
+        sources[url] = {"type": item.get("url_type", "program_page"), "text": extract_text(html)} # решил собирать в словарь а не в список
+      
 
         # 2) PDF: считаем, сколько нашли / сколько подошло / сколько прочитали
         pdf_links = find_pdf_links(html, url)
@@ -166,19 +192,32 @@ def main():
                 print(f"PDF skipped: {e}\n  URL: {link}")
                 continue
             read_ok += 1
-            item_texts.append(f"=== SOURCE: {link} ===\n{text}")
+            sources[link] = {"type": pdf_type(link, title), "text": text}
+
             
 
         # 3) Склеиваем все куски в одну "пачку" для этой программы
-        bundle = "\n\n".join(item_texts)
+        bundle = "\n\n".join(f"=== SOURCE: {u} ===\n{s['text']}" for u, s in sources.items())
 
         print(f"PDF found: {len(pdf_links)}, relevant: {relevant}, read: {read_ok}")
         print(f"Bundle length: {len(bundle)} chars")
-        
+
+        # тут мы сохраняем в папку текст из страницы пдф и сайта
+        out = Path("out")
+        out.mkdir(exist_ok=True)
+        with open(out / f"{item['code']}_sources.json", "w", encoding="utf-8") as f:
+            json.dump(sources, f, ensure_ascii=False, indent=2)
             
+        # 4) Вызываем модель один раз, проверяем цитаты, сохраняем
         result = extract(bundle, item)
-        if result is not None: 
-            print(f"\n\nRESULTS: {result.model_dump_json(indent=2)}")
+        if result is None:
+            continue
+
+        (out / f"{item['code']}_result.json").write_text(
+            result.model_dump_json(indent=2), encoding="utf-8")
+
+        for fact, status in verify_quotes(result, bundle):
+            print(status, "|", fact.quote)
         
         
 
