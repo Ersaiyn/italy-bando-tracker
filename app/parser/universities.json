@@ -1,22 +1,46 @@
 [
     {
+        "code": "unipd_psych",
         "university": "University of Padova",
         "program": "Psychological Science",
-        "url": "https://apply.unipd.it/courses/course/27-psychological-science?search=5513303"
+        "level": "bachelor",
+        "city": "Padua",
+        "type": "public",
+        "website": "https://www.unipd.it",
+        "url": "https://apply.unipd.it/courses/course/27-psychological-science?search=5513303",
+        "url_type": "program_page"
     },
     {
+        "code": "unibo_clabe",
         "university": "University of Bologna",
-        "program": "Business and Economics (CLaBE)",
-        "url": "https://corsi.unibo.it/1cycle/CLaBE/how-to-enrol"
+        "program": "Business and Economics",
+        "level": "bachelor",
+        "city": "Bologna",
+        "type": "public",
+        "website": "https://www.unibo.it",
+        "url": "https://corsi.unibo.it/1cycle/CLaBE/how-to-enrol",
+        "url_type": "program_page"
     },
     {
+        "code": "polimi_arch",
         "university": "Politecnico di Milano",
-        "program": "Architecture",
-        "url": "https://www.polimi.it/en/prospective-students/how-to-apply/admission-to-laurea-programmes/architecture"
+        "program": "УТОЧНИТЬ",
+        "level": "bachelor",
+        "city": "Milan",
+        "type": "public",
+        "website": "https://www.polimi.it",
+        "url": "https://www.polimi.it/en/prospective-students/how-to-apply/admission-to-laurea-programmes/architecture",
+        "url_type": "program_page"
     },
     {
+        "code": "sapienza_acsai",
         "university": "Sapienza University of Rome",
-        "program": "ACSAI",
-        "url": "https://www.uniroma1.it/it/node/40540"
+        "program": "Applied Computer Science and Artificial Intelligence",
+        "level": "bachelor",
+        "city": "Rome",
+        "type": "public",
+        "website": "https://www.uniroma1.it",
+        "url": "https://www.uniroma1.it/it/node/40540",
+        "url_type": "call_listing"
     }
 ]

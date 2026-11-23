@@ -4,9 +4,12 @@ from bs4 import BeautifulSoup
 from urllib.parse import urljoin
 import pymupdf
 from pathlib import Path
-from schemas import MainExtraction, MoneyExtraction
+from app.parser.schemas import MainExtraction, MoneyExtraction
 import anthropic
 from pydantic import ValidationError
+from dotenv import load_dotenv    
+
+load_dotenv()            
 
 client = anthropic.Anthropic()
 # Инструкции для модели
