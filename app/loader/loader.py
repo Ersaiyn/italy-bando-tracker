@@ -1,20 +1,16 @@
-"""Загрузчик: out/<code>_result.json -> Postgres одной транзакцией.
+"""Загрузчик: out/<code>_result.json + out/<code>_sources.json -> Postgres одной транзакцией.
 
 Запуск из корня проекта:
     python -m app.loader.loader <code>
 
-Формат out/<code>_result.json:
-    {
-      "university": {"name": ..., "city": ..., "type": "public"|"private", "website": ...},
-      "program":    {"name": ..., "level": "bachelor"|"master"|"single_cycle", "city": ...,
-                     "language": "en", "official_code": null, "degree_class": null},
-      "extraction": { ...MainExtraction... }
-    }
-Опционально out/<code>_sources.json: {url: {"type": ..., "text": ...}} — берём оттуда source_type.
+- Вуз и программа берутся из app/parser/universities.json по code.
+- out/<code>_result.json — MainExtraction как есть.
+- out/<code>_sources.json — {url: {"type": ..., "text": ...}}: тип источника и текст для проверки цитат.
 
-Верификации цитат пока нет: все факты пишутся как needs_review.
-Повторный прогон удаляет машинные факты (draft, needs_review) этого года и пишет заново,
-verified/rejected не трогает.
+Статус факта: цитата найдена в тексте своего источника (после схлопывания пробелов) -> draft,
+иначе -> needs_review.
+Повторный прогон удаляет только строки загрузчика (origin = 'parser') в статусах draft/needs_review.
+Ручные данные (origin = 'manual', например сид ACSAI) и verified/rejected не трогаются.
 """
 
 import json
@@ -31,62 +27,70 @@ from app.db.models import (
 )
 from app.parser.schemas import MainExtraction
 
-OUT_DIR = Path(__file__).resolve().parents[2] / "out"
+ROOT = Path(__file__).resolve().parents[2]
+OUT_DIR = ROOT / "out"
+UNIVERSITIES_JSON = ROOT / "app" / "parser" / "universities.json"
 MACHINE_STATUSES = ("draft", "needs_review")
 SOURCE_TYPES = {"bando", "program_page", "fees_page", "call_listing", "other"}
 
 
+def normalize(text):
+    return " ".join(text.split())
+
+
 def get_or_create(session, model, lookup, defaults=None):
     obj = session.scalars(select(model).filter_by(**lookup)).one_or_none()
-    if obj is None:
+    created = obj is None
+    if created:
         obj = model(**lookup, **(defaults or {}))
         session.add(obj)
         session.flush()
-    return obj
+    return obj, created
 
 
 def load(code):
-    result_path = OUT_DIR / f"{code}_result.json"
-    data = json.loads(result_path.read_text(encoding="utf-8"))
-    extraction = MainExtraction.model_validate(data["extraction"])
+    items = json.loads(UNIVERSITIES_JSON.read_text(encoding="utf-8"))
+    item = next((i for i in items if i.get("code") == code), None)
+    if item is None:
+        sys.exit(f"code '{code}' not found in {UNIVERSITIES_JSON}")
 
-    sources_path = OUT_DIR / f"{code}_sources.json"
-    sources_meta = json.loads(sources_path.read_text(encoding="utf-8")) if sources_path.exists() else {}
+    extraction = MainExtraction.model_validate_json(
+        (OUT_DIR / f"{code}_result.json").read_text(encoding="utf-8"))
+    sources = json.loads((OUT_DIR / f"{code}_sources.json").read_text(encoding="utf-8"))
+    source_texts = {url: normalize(s["text"]) for url, s in sources.items()}
 
     load_dotenv()
     engine = create_engine(os.environ["DATABASE_URL"])
 
     with Session(engine) as session, session.begin():
-        u = data["university"]
-        university = get_or_create(
-            session, University, {"name": u["name"]},
-            {"city": u["city"], "type": u["type"], "website": u.get("website")},
+        university, _ = get_or_create(
+            session, University, {"name": item["university"]},
+            {"city": item["city"], "type": item["type"], "website": item.get("website")},
         )
-
-        p = data["program"]
-        program = get_or_create(
+        program, _ = get_or_create(
             session, Program,
-            {"university_id": university.id, "name": p["name"], "level": p["level"], "city": p["city"]},
-            {k: p[k] for k in ("language", "official_code", "degree_class") if p.get(k) is not None},
+            {"university_id": university.id, "name": item["program"],
+             "level": item["level"], "city": item["city"]},
         )
 
         c = extraction.cycle
-        cycle = get_or_create(
+        cycle, created = get_or_create(
             session, AdmissionCycle,
             {"program_id": program.id, "start_year": c.start_year, "intake": c.intake},
         )
-        # поля года — машинные, обновляем при каждом прогоне
-        cycle.access_type = c.access_type
-        cycle.cycle_status = c.cycle_status
-        cycle.english_status = c.english_status
-        cycle.admission_test_status = c.admission_test_status
-        cycle.note = c.note
+        # Новый год заполняем целиком. В существующем (например, из сида) меняем только
+        # 'unknown' и пустую заметку: внесённое человеком не перезаписываем.
+        for field in ("access_type", "cycle_status", "english_status", "admission_test_status"):
+            if created or getattr(cycle, field) == "unknown":
+                setattr(cycle, field, getattr(c, field))
+        if cycle.note is None:
+            cycle.note = c.note
 
-        # стираем только машинные факты этого года
         for model in (Deadline, Requirement):
             session.execute(
                 delete(model).where(
                     model.cycle_id == cycle.id,
+                    model.origin == "parser",
                     model.verification_status.in_(MACHINE_STATUSES),
                 )
             )
@@ -95,8 +99,8 @@ def load(code):
 
         def source_id(url):
             if url not in source_ids:
-                stype = sources_meta.get(url, {}).get("type")
-                source = get_or_create(
+                stype = sources.get(url, {}).get("type")
+                source, _ = get_or_create(
                     session, Source, {"url": url},
                     {"university_id": university.id,
                      "source_type": stype if stype in SOURCE_TYPES else "other"},
@@ -106,15 +110,20 @@ def load(code):
 
         type_ids = dict(session.execute(select(RequirementType.code, RequirementType.id)).all())
         test_ids = dict(session.execute(select(Test.code, Test.id)).all())
+        counts = {"draft": 0, "needs_review": 0}
 
         def evidence(fact):
+            found = normalize(fact.quote) in source_texts.get(fact.source_url, "")
+            status = "draft" if found else "needs_review"
+            counts[status] += 1
             return {
                 "cycle_id": cycle.id,
                 "source_id": source_id(fact.source_url),
                 "quote": fact.quote,
                 "raw_text": fact.quote,
                 "locator": fact.locator,
-                "verification_status": "needs_review",
+                "verification_status": status,
+                "origin": "parser",
             }
 
         for r in extraction.requirements:
@@ -146,8 +155,10 @@ def load(code):
                 timezone=d.timezone,
             ))
 
-    print(f"{code}: {u['name']} / {p['name']} {c.start_year} — "
-          f"requirements: {len(extraction.requirements)}, deadlines: {len(extraction.deadlines)}")
+    print(f"{code}: {item['university']} / {item['program']} {c.start_year} "
+          f"({'new' if created else 'existing'} cycle) — "
+          f"requirements: {len(extraction.requirements)}, deadlines: {len(extraction.deadlines)}, "
+          f"draft: {counts['draft']}, needs_review: {counts['needs_review']}")
 
 
 if __name__ == "__main__":

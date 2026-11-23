@@ -103,6 +103,7 @@ CREATE TABLE requirements (
     locator             TEXT,
     raw_text            TEXT NOT NULL,
     verification_status verification_status_t NOT NULL DEFAULT 'draft',
+    origin              TEXT NOT NULL DEFAULT 'manual' CHECK (origin IN ('manual', 'parser')),
     checked_at          TIMESTAMPTZ,
     created_at          TIMESTAMPTZ NOT NULL DEFAULT now(),
     CHECK (min_score <= score_max),
@@ -132,6 +133,7 @@ CREATE TABLE deadlines (
     locator             TEXT,
     raw_text            TEXT NOT NULL,
     verification_status verification_status_t NOT NULL DEFAULT 'draft',
+    origin              TEXT NOT NULL DEFAULT 'manual' CHECK (origin IN ('manual', 'parser')),
     checked_at          TIMESTAMPTZ,
     created_at          TIMESTAMPTZ NOT NULL DEFAULT now(),
     FOREIGN KEY (requirement_id, cycle_id) REFERENCES requirements(id, cycle_id),
@@ -158,6 +160,7 @@ CREATE TABLE fees (
     locator             TEXT,
     raw_text            TEXT NOT NULL,
     verification_status verification_status_t NOT NULL DEFAULT 'draft',
+    origin              TEXT NOT NULL DEFAULT 'manual' CHECK (origin IN ('manual', 'parser')),
     checked_at          TIMESTAMPTZ,
     created_at          TIMESTAMPTZ NOT NULL DEFAULT now(),
     CHECK (amount_max >= amount_min)
@@ -177,6 +180,7 @@ CREATE TABLE quotas (
     locator             TEXT,
     raw_text            TEXT NOT NULL,
     verification_status verification_status_t NOT NULL DEFAULT 'draft',
+    origin              TEXT NOT NULL DEFAULT 'manual' CHECK (origin IN ('manual', 'parser')),
     checked_at          TIMESTAMPTZ,
     created_at          TIMESTAMPTZ NOT NULL DEFAULT now(),
     UNIQUE (cycle_id, applicant_group, round)
