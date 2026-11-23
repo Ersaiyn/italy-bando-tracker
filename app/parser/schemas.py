@@ -108,6 +108,15 @@ class Quota(Evidence):
     seats: int = Field(ge=0)
     note: str | None = None
 
+class LinkVerdict(BaseModel):
+    relevant: bool
+    reason: str
+    index: int
+    follow: bool
+    
+class LinkVerdicts(BaseModel):
+    docs: list[LinkVerdict] = []
+
 
 class MainExtraction(BaseModel):
     cycle: Cycle
