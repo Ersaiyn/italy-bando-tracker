@@ -258,7 +258,7 @@ def extract(bundle, item):
     return None
     
 
-def read_files(links, item, item_texts, visited, page_url, depth=2):
+def read_files(links, item, sources, visited, page_url, depth=2):
     """Haiku выбирает нужные ссылки из links (они найдены на странице page_url),
     выбранное читается в item_texts. HTML-страницы обходятся дальше, пока depth > 0."""
     if depth <= 0:
@@ -271,14 +271,16 @@ def read_files(links, item, item_texts, visited, page_url, depth=2):
         visited.add(link)    # отмечаем СРАЗУ, до чтения и до рекурсии
         try:
             if link.lower().split("?")[0].endswith(".pdf"):
-                item_texts.append(f"=== SOURCE: {link} ===\n{pdf_to_text(link)}")
+                #tem_texts.append(f"=== SOURCE: {link} ===\n{pdf_to_text(link)}")
+                sources[link] = {"type":"bando", "text":pdf_to_text(link)}
             else:
                 page_html, final_url = fetch_html(link)
                 visited.add(final_url)  # после редиректа адрес мог поменяться
-                item_texts.append(f"=== SOURCE: {final_url} ===\n{extract_text(page_html)}")
+                #item_texts.append(f"=== SOURCE: {final_url} ===\n{extract_text(page_html)}")
+                sources[final_url] = {"type":"other", "text":extract_text(page_html)}
                 # Ссылки ЭТОЙ страницы — и тот же процесс для них, на уровень глубже
                 if follow:
-                    read_files(find_links(page_html, final_url), item, item_texts, visited,
+                    read_files(find_links(page_html, final_url), item, sources, visited,
                            page_url=final_url, depth=depth - 1)
         # RuntimeError — так pymupdf сообщает о битом/пустом PDF
         except (ValueError, RuntimeError, requests.RequestException) as e:
@@ -296,7 +298,7 @@ def main():
         print("=" * 80)
         print(f"{item['university']} — {item['program']}")
 
-        item_texts = []
+        sources = {}
         try:
             html, url = fetch_html(item['url'])
         except requests.RequestException as e:
@@ -304,12 +306,13 @@ def main():
             continue
 
         # 1) Текст самой страницы — с заголовком, откуда он взят
-        item_texts.append(f"=== SOURCE: {url} ===\n{extract_text(html)}")
+        #item_texts.append(f"=== SOURCE: {url} ===\n{extract_text(html)}")
+        sources[url] = {"type": item["url_type"], "text":extract_text(html)}
 
         # 2) Обходим ссылки: Haiku выбирает, что читать, на 2 уровня вглубь
         links = find_links(html, url)
         visited = {item['url'], url}  # стартовая страница уже прочитана (оба адреса — на случай редиректа)
-        read_files(links, item, item_texts, visited, page_url=url)
+        read_files(links, item, sources, visited, page_url=url)
         # for link in find_relevant_links(links, item):
         #     try: 
         #         if link.lower().split("?")[0].endswith(".pdf"):
@@ -323,7 +326,7 @@ def main():
             
 
         # 3) Склеиваем все куски в одну "пачку" для этой программы
-        bundle = "\n\n".join(item_texts)
+        bundle = "\n\n".join(f"=== SOURCE: {source[0]} ===\n{source[1]["text"]}" for source in sources.items())
 
         print(f"Links found: {len(links)}")
         print(f"Bundle length: {len(bundle)} chars")
@@ -336,11 +339,13 @@ def main():
             for fact, status in verified_quotes:
                 print(status, "|", fact.quote)
         
-            # Записываем результат чтобы не гонять постоянно
-            with open("ACSAI_bundle.txt", "w", encoding='utf-8') as f:
-                f.write(bundle)
-            with open("ACSAI_result.json", "w", encoding='utf-8') as f:
+            # Записываем результат для скрипта который вставит в БД
+            out = Path("out")
+            out.mkdir(exist_ok=True) 
+            file_path = out / item['code']
+            with open(f"{file_path}_result.json", "w", encoding='utf-8') as f:
                 f.write(result.model_dump_json(indent=2))
-# if __name__ == "__main__":
-#     main()
-print("Hello world!")
+            with open(f"{file_path}_sources.json", "w", encoding='utf-8') as f:
+                json.dump(sources, f, ensure_ascii=False, indent=2)
+if __name__ == "__main__":
+    main()
