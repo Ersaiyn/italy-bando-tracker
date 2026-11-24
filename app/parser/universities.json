@@ -2,22 +2,50 @@
     {
         "university": "University of Padova",
         "program": "Psychological Science",
-        "url": "https://apply.unipd.it/courses/course/27-psychological-science?search=5513303"
+        "url": "https://apply.unipd.it/courses/course/27-psychological-science?search=5513303",
+        "city":"Padua",
+        "uni_type": "public",
+        "website": "https://www.unipd.it",
+        "level":"bachelor",
+        "language":"en",
+        "official_code":"PS2959",
+        "degree_class":"L-24"
     },
     {
         "university": "University of Bologna",
         "program": "Business and Economics (CLaBE)",
-        "url": "https://corsi.unibo.it/1cycle/CLaBE/how-to-enrol"
+        "url": "https://corsi.unibo.it/1cycle/CLaBE/how-to-enrol",
+        "city":"Bologna",
+        "uni_type": "public",
+        "website": "https://www.unibo.it",
+        "level":"bachelor",
+        "language":"en",
+        "official_code":"6609",
+        "degree_class":"L-18"
     },
     {
         "university": "Politecnico di Milano",
         "program": "Architecture",
-        "url": "https://www.polimi.it/en/prospective-students/how-to-apply/admission-to-laurea-programmes/architecture"
+        "url": "https://www.polimi.it/en/prospective-students/how-to-apply/admission-to-laurea-programmes/architecture",
+        "city":"Milan",
+        "uni_type": "public",
+        "website": "https://www.polimi.it",
+        "level":"bachelor",
+        "language":"en",
+        "official_code":"1031",
+        "degree_class":"L-17"
     },
     {
         "university": "Sapienza University of Rome",
-        "program": "ACSAI",
-        "url": "https://corsidilaurea.uniroma1.it/en/course/33502/apply"
+        "program": "Applied Computer Science and Artificial Intelligence",
+        "url": "https://corsidilaurea.uniroma1.it/en/course/33502/apply",
+        "city":"Rome",
+        "uni_type": "public",
+        "website": "https://www.uniroma1.it",
+        "level":"bachelor",
+        "language":"en",
+        "official_code":"14824",
+        "degree_class": "L-31"
     }
 ]
 

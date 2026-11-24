@@ -341,5 +341,6 @@ def main():
                 f.write(bundle)
             with open("ACSAI_result.json", "w", encoding='utf-8') as f:
                 f.write(result.model_dump_json(indent=2))
-if __name__ == "__main__":
-    main()
+# if __name__ == "__main__":
+#     main()
+print("Hello world!")
