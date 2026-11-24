@@ -33,6 +33,9 @@ VERIFICATION_STATUS = DOMAIN(
 )
 
 
+ORIGIN_CHECK = "origin IN ('manual', 'parser')"
+
+
 # ===== Блок доказательств: один раз вместо четырёх копий =====
 class EvidenceMixin:
     source_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("sources.id"), index=True)
@@ -40,6 +43,8 @@ class EvidenceMixin:
     locator: Mapped[str | None] = mapped_column(Text)
     raw_text: Mapped[str] = mapped_column(Text)
     verification_status: Mapped[str] = mapped_column(VERIFICATION_STATUS, server_default="draft")
+    # 'manual' — внесено человеком (сиды), 'parser' — загрузчиком; загрузчик удаляет только свои
+    origin: Mapped[str] = mapped_column(Text, server_default="manual")
     checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
@@ -166,6 +171,7 @@ class Requirement(EvidenceMixin, Base):
         CheckConstraint("taken_until >= taken_from", name="taken_range"),
         # нужен для составного FK из deadlines: дедлайн не сошлётся на требование чужого года
         UniqueConstraint("id", "cycle_id"),
+        CheckConstraint(ORIGIN_CHECK, name="origin"),
     )
 
     id: Mapped[int] = mapped_column(BigInteger, Identity(always=True), primary_key=True)
@@ -200,6 +206,7 @@ class Deadline(EvidenceMixin, Base):
         ForeignKeyConstraint(
             ["requirement_id", "cycle_id"], ["requirements.id", "requirements.cycle_id"]
         ),
+        CheckConstraint(ORIGIN_CHECK, name="origin"),
     )
 
     id: Mapped[int] = mapped_column(BigInteger, Identity(always=True), primary_key=True)
@@ -225,6 +232,7 @@ class Fee(EvidenceMixin, Base):
         CheckConstraint("amount_min >= 0", name="amount_min"),
         CheckConstraint("period IN ('per_year', 'one_time', 'per_round', 'total')", name="period"),
         CheckConstraint("amount_max >= amount_min", name="amount_range"),
+        CheckConstraint(ORIGIN_CHECK, name="origin"),
     )
 
     id: Mapped[int] = mapped_column(BigInteger, Identity(always=True), primary_key=True)
@@ -249,6 +257,7 @@ class Quota(EvidenceMixin, Base):
         UniqueConstraint(
             "cycle_id", "applicant_group", "round", postgresql_nulls_not_distinct=True
         ),
+        CheckConstraint(ORIGIN_CHECK, name="origin"),
     )
 
     id: Mapped[int] = mapped_column(BigInteger, Identity(always=True), primary_key=True)
