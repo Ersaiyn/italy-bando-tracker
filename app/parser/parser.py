@@ -12,7 +12,7 @@ from datetime import date
 
 # Previous link for ACSAI: https://www.uniroma1.it/it/node/40540"
 client = anthropic.Anthropic()
-# Инструкции для модели
+# Instructions for model
 INSTRUCTIONS = """You extract admission information for ONE bachelor's programme at an Italian university.
 The facts you return go into a database that an education agent uses to advise students from CIS countries,
 so a wrong fact is worse than a missing one.
@@ -82,8 +82,7 @@ def extract_text(html):
     return soup.get_text(" ", strip=True)
 
 
-# Ссылки, которые читать бессмысленно: формы, соцсети, логин, картинки/видео.
-# Отсеиваем кодом — это бесплатно и надёжно, Haiku их даже не видит.
+# irrelevant links those don't worth it.
 SKIP_DOMAINS = ("forms.gle", "facebook.com", "instagram.com", "twitter.com", "x.com", "linkedin.com",
                 "youtube.com", "youtu.be", "tiktok.com", "t.me", "wa.me", "whatsapp.com")
 SKIP_PATH_WORDS = ("login", "logout", "signin", "sign-in", "area-riservata", "phoenixreg", "/forms/")
@@ -176,7 +175,10 @@ FOLLOW (only matters when relevant = true)
 - The pages you select are read, and the links on pages with follow = true are explored one level deeper.
 - follow = true only for hub pages that may list the call (bando) or admission documents of THIS programme:
   the programme's own admission/enrolment pages, a page listing calls or selections for a group of programmes.
-- follow = false for everything else: PDFs and other documents, general university pages (fees, exemptions,
+- follow = true also for university-wide pages about an admission requirement that this programme's page
+  points to (e.g. language requirements, entry qualifications, admission test): the details (accepted
+  certificates and minimum scores, accepted diplomas) are often in documents linked from such pages.
+- follow = false for everything else: PDFs and other documents, other general university pages (fees, exemptions,
   payment, ISEE, regulations, student services), portals, external sites. Read them, but do not explore them.
 
 OUTPUT
@@ -276,6 +278,11 @@ def read_files(links, item, sources, visited, page_url, depth=2):
             else:
                 page_html, final_url = fetch_html(link)
                 visited.add(final_url)  # после редиректа адрес мог поменяться
+                # Ссылка могла выглядеть нормально, а редирект привёл на логин
+                # (кнопка "Apply now" -> id.dreamapply.com/login): такие страницы не читаем
+                if is_junk_link(final_url):
+                    print(f"  redirected to junk, skipped: {link} -> {final_url}")
+                    continue
                 #item_texts.append(f"=== SOURCE: {final_url} ===\n{extract_text(page_html)}")
                 sources[final_url] = {"type":"other", "text":extract_text(page_html)}
                 # Ссылки ЭТОЙ страницы — и тот же процесс для них, на уровень глубже
@@ -291,14 +298,17 @@ def read_files(links, item, sources, visited, page_url, depth=2):
 def main():
     with open(Path(__file__).parent / "universities.json", encoding="utf-8") as f:
         programs = json.load(f)
-    programs = programs[3:] #Эта линия здесь для теста, то есть тест ACSAI
-        
+    programs = programs[0:1] #Эта линия здесь для теста, то есть тест ACSAI
+    
         
     for item in programs:
         print("=" * 80)
         print(f"{item['university']} — {item['program']}")
 
         sources = {}
+        Path(f"out/{item['code']}_result.json").unlink(missing_ok=True)
+        Path(f"out/{item['code']}_sources.json").unlink(missing_ok=True)
+        
         try:
             html, url = fetch_html(item['url'])
         except requests.RequestException as e:

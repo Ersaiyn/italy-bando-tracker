@@ -47,8 +47,8 @@ class Requirement(Evidence):
     applicant_group: ApplicantGroup = "unknown"
     option_group: int | None = Field(None, gt=0, description="Requirements with the same number are alternatives: the applicant needs any one of them. Null if the requirement is mandatory on its own")
     is_conditional: bool = False
-    min_score: Decimal | None = Field(None, ge=0)
-    score_max: Decimal | None = Field(None, gt=0)
+    min_score: float | None = Field(None, ge=0)
+    score_max: float | None = Field(None, gt=0)
     min_cefr: Literal["A1", "A2", "B1", "B2", "C1", "C2"] | None = None
     taken_from: date | None = None
     taken_until: date | None = None
@@ -89,8 +89,8 @@ class Fee(Evidence):
     fee_type: Literal["tuition", "application_fee", "preselection_fee", "other"] = "tuition"
     applicant_group: ApplicantGroup = "all"
     payer_category: PayerCategory = "all"
-    amount_min: Decimal | None = Field(None, ge=0)
-    amount_max: Decimal | None = None
+    amount_min: float | None = Field(None, ge=0)
+    amount_max: float | None = None
     currency: str = "EUR"
     period: Literal["per_year", "one_time", "per_round", "total"]
     note: str | None = None
