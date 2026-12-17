@@ -1,112 +1,110 @@
 # Italy Program Tracker
 
-Таблица англоязычных программ университетов Италии: требования, стоимость, уровень, дедлайны и источники для каждого значения. Общий замысел описан в документе архитектуры. Здесь только то, что уже построено: база, схема, миграции и первая страница витрины.
+**An LLM pipeline that reads Italian university admission calls (*bandi*) and turns them into database rows, where every fact comes with a verbatim quote from its source.**
 
-## Стек
+Each year every Italian university publishes new admission rules for its English-taught bachelor's programmes: deadlines, language certificates, entry tests, quotas and fees. They are spread across web pages and 40-page PDFs, often in Italian. Education agents who advise international students still check them by hand.
 
-Python 3.13 · PostgreSQL 17 (Docker) · SQLAlchemy 2 · Alembic · psycopg 3 · Streamlit + pandas
+This project automates that work. Given a programme's start page, it:
 
-## Что нужно установить
+1. crawls the university site, using a small model to decide which links are worth reading;
+2. extracts requirements and deadlines into a strict schema with a large model;
+3. **checks in code that every quote really appears in its source**, and flags facts whose quote does not;
+4. loads the result into PostgreSQL, where a Streamlit catalog shows it to consultants.
 
-- Python 3.13 (версия записана в `.python-version`)
-- Docker Desktop
-- Git
+> A wrong fact is worse than a missing one. The pipeline does not trust the model: it trusts the quote.
 
-## Быстрый старт
+---
+
+## Pipeline
+
+```mermaid
+flowchart LR
+    A[Programme start page] --> B[Fetch HTML]
+    B --> C[Find links<br/>+ heading & context]
+    C --> D{Claude Haiku<br/>link triage}
+    D -- relevant --> E[Read page / PDF<br/>PyMuPDF]
+    D -- follow --> C
+    E --> F[Source bundle<br/>=== SOURCE: url ===]
+    F --> G[Claude Opus<br/>structured extraction]
+    G --> H[Quote verification<br/>draft / needs_review]
+    H --> I[(PostgreSQL)]
+    I --> J[Streamlit catalog]
+```
+
+| Stage | File | What it does |
+|---|---|---|
+| Crawl | [`app/parser/parser.py`](app/parser/parser.py) | Downloads the start page and collects every link with its text, nearest heading and surrounding sentence. Drops junk links (social media, logins, images). |
+| Link triage | `find_relevant_links` | **Claude Haiku** gives a verdict per link: `relevant` (read it) and `follow` (explore one level deeper). The crawl is 2 levels deep with a shared `visited` set. If Haiku fails, the pipeline reads *all* links rather than risk missing the bando. |
+| Extraction | `extract` | **Claude Opus** with Pydantic structured output ([`schemas.py`](app/parser/schemas.py)). The system prompt covers which academic year to target, applicant groups, alternative requirements, and "unknown is not *no*". |
+| Verification | `verify_quotes` / loader | Every fact's quote is searched for in the text of *its own* source after whitespace normalisation. Found → `draft`, not found → `needs_review`. |
+| Load | [`app/loader/loader.py`](app/loader/loader.py) | One transaction: get-or-create university, programme, source and admission cycle, then insert the facts. Re-runs delete only machine-made, unreviewed rows (`origin = 'parser'`), so human-verified data is never overwritten. |
+| UI | [`app/admin/streamlit_app.py`](app/admin/streamlit_app.py) | Catalog for consultants built on the `catalog` SQL view. |
+
+## Design decisions
+
+- **Evidence on every fact.** Each requirement and deadline carries `source_url`, a verbatim `quote`, a `locator` (e.g. `§7, p.11`) and a `verification_status`. A fact without a source does not get into the database.
+- **Unknown ≠ no.** If a bando does not mention an English requirement, the status is `unknown`, not `not_required`. The model may set `not_required` only when a source says so explicitly.
+- **Applicant groups.** EU applicants and non-EU applicants from abroad often have different deadlines and routes (Universitaly pre-enrolment, visa). Rules are stored per group, not merged.
+- **Alternatives are modelled.** "IELTS 5.5 *or* TOEFL 72 *or* Cambridge B2" becomes three rows that share one `option_group`.
+- **Two models, two jobs.** A cheap model triages dozens of links per page, and the expensive model reads only what matters.
+- **Schema split.** The full extraction schema hit the API's structured-output grammar limit, so it is split into `MainExtraction` (cycle, requirements, deadlines) and `MoneyExtraction` (fees, quotas).
+- **Year logic.** The model gets today's date. When next year's call is not published yet, it extracts the latest published year and labels it, because last year's rules are still useful to students.
+
+## Example result
+
+Sapienza University of Rome, *Applied Computer Science and Artificial Intelligence* (2026/27), test run:
+
+- **23** requirements and **7** deadlines extracted from the programme page and the linked admission PDFs;
+- **29 of 30** quotes found verbatim in their sources. The remaining one was flagged `needs_review` automatically.
+
+A hand-entered ground-truth seed for the same programme ([`sql/seed_acsai_2026.sql`](sql/seed_acsai_2026.sql)) is used to measure accuracy.
+
+## Data model
+
+```
+universities → programs → admission_cycles ─┬─ requirements  ─→ requirement_types, tests
+                                            ├─ deadlines
+                                            ├─ fees
+                                            └─ quotas
+                         sources ←── every fact (source_id, quote, locator, verification_status, origin)
+```
+
+10 tables in SQLAlchemy 2 ([`app/db/models.py`](app/db/models.py)) with Alembic migrations. CHECK constraints mirror the Pydantic literals, so an invalid value fails at both layers.
+
+## Stack
+
+Python 3.13 · Anthropic API (Claude Opus, Claude Haiku, structured outputs) · Pydantic 2 · requests · BeautifulSoup · PyMuPDF · PostgreSQL 17 (Docker) · SQLAlchemy 2 · Alembic · Streamlit
+
+## Running it
 
 ```bash
-git clone https://github.com/a-iliyassov/italy-program-tracker.git
-cd italy-program-tracker
-
-python3.13 -m venv .venv
-source .venv/bin/activate
+python3.13 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
-
-cp .env.example .env
-# открой .env и замени change_me на свой пароль (в ДВУХ местах: POSTGRES_PASSWORD и DATABASE_URL)
+cp .env.example .env            # set the DB password
+export ANTHROPIC_API_KEY=...
 
 docker compose up -d
 alembic upgrade head
-docker compose exec -T postgres psql -U tracker -d tracker -v ON_ERROR_STOP=1 < sql/seed_acsai_2026.sql
 
+python app/parser/parser.py     # programmes listed in app/parser/universities.json → out/<code>_*.json
+python -m app.loader.loader <code>   # e.g. unipd_psych → PostgreSQL
 streamlit run app/admin/streamlit_app.py
 ```
 
-Страница откроется на http://localhost:8501.
+The full database setup guide (in Russian) is in [`docs/SETUP_ru.md`](docs/SETUP_ru.md).
 
-Проверка: `docker compose exec postgres psql -U tracker -d tracker -c 'SELECT count(*) FROM catalog'` должна вернуть `1`.
+## Status
 
-Если порт 5432 занят (у тебя уже стоит свой Postgres), останови его или поменяй порт слева в `docker-compose.yml` и в `DATABASE_URL`.
+Working end to end on single programmes. Next steps:
 
-## Важно про данные
+- fee and quota extraction (`MoneyExtraction`) with prompt caching for shared bandi;
+- runs on more universities (Padova, Bologna, Politecnico di Milano) and an accuracy report against hand-checked data;
+- change detection: re-run only when a source document changes;
+- scheduled runs and a review queue for `needs_review` facts.
 
-У каждого разработчика своя локальная база. Код и схема общие (через Git), а строки в таблицах нет. Общие эталонные данные передаются seed-файлами из `sql/`. Общая живая база появится вместе с сервером.
+## Authors
 
-`.env` никогда не коммитим. Секреты (пароли, API-ключи) передаём только лично, не через Git.
+- **Ersaiyn Maratov**: extraction pipeline (crawler, Haiku link triage, Opus extraction, prompts, quote verification).
+- **[Asylzhan](https://github.com/a-iliyassov)**: database design, migrations, loader, Streamlit catalog.
 
-## Структура
-
-```
-app/db/base.py          Base и шаблоны имён ограничений
-app/db/models.py        10 таблиц (SQLAlchemy)
-app/admin/streamlit_app.py   витрина
-migrations/             история схемы (Alembic)
-sql/schema_v2.sql       исходный прототип схемы, эталон для сверки
-sql/seed_acsai_2026.sql тестовые данные: ACSAI, Sapienza, 2026/27
-sql/views.sql           исходник витрины catalog
-```
-
-## Схема данных
-
-- `universities` → `programs` → `admission_cycles`: вуз, программа (создаётся один раз), программа в конкретном году.
-- `sources`: официальные ссылки (бандо, страницы программ и взносов).
-- `requirement_types`, `tests`: справочники. Тип `unclassified` нужен для новых требований, которых нет в списке: они не теряются.
-- `requirements`, `deadlines`, `fees`, `quotas`: факты. В каждой есть блок доказательств: `source_id`, `quote`, `locator`, `raw_text`, `verification_status`.
-- `catalog`: view для консультантов, одна строка на программу и год.
-
-Принципы:
-1. Неизвестное не равно «нет». Отсутствие данных нельзя показывать как отсутствие требования.
-2. Факт без цитаты и источника в базу не попадает.
-3. Автоматически загруженное начинается со статуса `draft`.
-4. Условия зависят от группы заявителя (`all`, `eu_and_equivalent`, `non_eu_abroad`, `unknown`).
-5. Дата, время и часовой пояс дедлайна хранятся раздельно, как в источнике.
-6. Деньги только в `NUMERIC`. Программы не удаляются, а переводятся в `closed`.
-
-## Как менять схему
-
-1. Изменить модель в `app/db/models.py`.
-2. `git pull`, чтобы не создать вторую «голову» миграций.
-3. `alembic revision --autogenerate -m "что изменилось"`.
-4. Прочитать сгенерированный файл. Autogenerate не видит view, домены и данные справочников: их добавляют вручную.
-5. Проверить `alembic upgrade head`, затем `alembic downgrade -1`.
-6. Закоммитить модель и миграцию вместе и сразу запушить.
-
-Нельзя: править уже применённую миграцию, создавать таблицы руками в базе, запускать `--autogenerate`, если модели не совпадают с реальной схемой (Alembic запишет удаление недостающего).
-
-Миграции выполняют одну SQL-команду на один `op.execute` (особенность psycopg 3).
-
-## Бэкап
-
-```bash
-mkdir -p backups
-docker compose exec -T postgres pg_dump -U tracker -d tracker > backups/tracker_$(date +%F).sql
-```
-
-Делать перед любым `DROP` и перед миграциями на базе с реальными данными.
-
-## Известные ограничения
-
-- В базе одна программа (ACSAI 2026/27), статусы `draft` / `needs_review`, данные внесены вручную.
-- Колонка `english` в витрине показывает `TOLC-I 24` без пояснения «из 30, только английская секция».
-- В `source_links` не попадают источники взносов и мест.
-- Стоимость обучения ACSAI в бандо отсутствует (лежит на странице взносов вуза), пока не загружена.
-- `seed_acsai_2026.sql` использует `\gset`, это команда psql: через DBeaver или Python файл не запустится.
-- Нет таблицы `snapshots`, парсера, загрузки документов и импорта CSV.
-
-## Дальше
-
-1. 5 разных программ для «золотого набора» (PDF-бандо, HTML-страница, другой вуз, магистратура, общий бандо).
-2. Скачивание документов и таблица `snapshots`.
-3. Извлечение текста (PyMuPDF), затем LLM-извлечение кандидатов с цитатами и проверка кодом.
-4. Сверка с ручным эталоном по ACSAI.
-5. Импорт CSV, карточка программы в витрине, сервер.
+Built as a pilot for an education agency that helps students apply to Italian universities.
